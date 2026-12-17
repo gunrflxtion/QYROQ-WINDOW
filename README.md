@@ -1,12 +1,12 @@
 # QYROQ WINDOW
 
-[**Unduh qyroq.zip**](https://github.com/gunrflxtion/QYROQ-WINDOW/releases/download/v0.3.33-wsl.1/qyroq.zip) · [Panduan instalasi](BACA-DULU.txt) · [SHA-256](qyroq.zip.sha256)
+[**Unduh qyroq.zip**](https://github.com/gunrflxtion/QYROQ-WINDOW/raw/refs/heads/main/qyroq.zip) · [Panduan instalasi](BACA-DULU.txt) · [SHA-256](qyroq.zip.sha256)
 
 Qyroq adalah aplikasi desktop untuk percakapan AI, pekerjaan proyek, dan otomasi berbasis izin. Paket **pratinjau Windows x64** menjalankan aplikasi Linux melalui WSL2 dan WSLg. Pengujian langsung di Windows 10 dan 11 masih diperlukan.
 
 ## Mulai menggunakan Qyroq
 
-1. Unduh **qyroq.zip** dari bagian **Assets** pada rilis. Di iPhone, simpan ZIP di Files dan pindahkan ke PC Windows.
+1. Unduh **qyroq.zip** dari tautan di atas. Di iPhone, simpan ZIP di Files dan pindahkan ke PC Windows.
 2. Ekstrak seluruh ZIP. Ikuti BACA-DULU.txt untuk menyiapkan Ubuntu-24.04 di WSL2, WSLg dan pustaka grafis. Target minimum Windows 10 build 19044 atau Windows 11 x64.
 3. Jalankan Qyroq.cmd sebagai pengguna biasa. Pilih penyedia model dan ruang kerja sebelum memberi tugas. Peluncur menggunakan ~/Qyroq-Workspace di Ubuntu.
 4. Mulai dengan tugas baca seperti merangkum README. Periksa jurnal dan hasil sebelum mengizinkan perubahan berkas.
