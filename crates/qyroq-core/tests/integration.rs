@@ -686,6 +686,125 @@ async fn agent_compaction_keeps_current_goal_and_journal_access() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn desktop_compaction_counts_the_system_prompt() {
+    let f = Fixture::new();
+    let (_, run) = f.run();
+    let server = Mock::new(move |request| {
+        let messages = request["messages"].as_array().unwrap();
+        let content = messages
+            .iter()
+            .map(|m| m["content"].as_str().unwrap().len())
+            .sum::<usize>();
+        assert!(content < 48 * 1024, "request was {content} chars");
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["content"] == "current goal")
+        );
+        json!({"message":{"content":json!({"kind":"done","summary":"analysis done","success":true}).to_string()},"prompt_eval_count":10,"eval_count":10})
+    });
+    let mut messages = vec![];
+    for index in 0..3 {
+        messages.push(Message {
+            role: if index % 2 == 0 { "user" } else { "assistant" }.into(),
+            content: "y".repeat(14 * 1024),
+        });
+    }
+    messages.push(Message {
+        role: "user".into(),
+        content: "current goal".into(),
+    });
+    let (events, receive) = mpsc::channel();
+    let reviewer = std::thread::spawn(move || {
+        while let Ok(event) = receive.recv() {
+            if let Event::Permission { response, .. } = event {
+                let _ = response.send(agent::Approval::Allow);
+                return;
+            }
+        }
+    });
+    let (_cancel, watch) = tokio::sync::watch::channel(false);
+    let reply = agent::run(
+        config(server.url.clone()),
+        messages,
+        Options {
+            workspace: f.work.clone(),
+            desktop_browser: true,
+            full_access: true,
+            max_tokens: 100000,
+            ..Default::default()
+        },
+        f.db.clone(),
+        run,
+        watch,
+        events,
+    )
+    .await
+    .unwrap();
+    reviewer.join().unwrap();
+    assert_eq!(reply.content, "analysis done");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn always_allow_persists_exact_tool_call_across_runs() {
+    let f = Fixture::new();
+    let (_, run) = f.run();
+    let mut first = f.context(run);
+    first.desktop_browser = true;
+    let (events, receive) = mpsc::channel();
+    let reviewer = std::thread::spawn(move || {
+        while let Ok(event) = receive.recv() {
+            if let Event::Permission { response, .. } = event {
+                response.send(agent::Approval::Always).unwrap();
+                return;
+            }
+        }
+    });
+    let command = json!({"argv":["sh","-c","printf persisted > persisted.txt"]});
+    agent::perform(
+        &mut first,
+        &call("terminal.run", command.clone()),
+        false,
+        false,
+        &events,
+    )
+    .await
+    .unwrap();
+    reviewer.join().unwrap();
+    assert_eq!(
+        fs::read_to_string(f.work.join("persisted.txt")).unwrap(),
+        "persisted"
+    );
+    let store = Store::open(&f.db).unwrap();
+    assert_eq!(store.saved_approvals().unwrap().len(), 1);
+
+    let (_, second_run) = f.run();
+    let mut second = f.context(second_run);
+    second.desktop_browser = true;
+    let (events, receive) = mpsc::channel();
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        agent::perform(
+            &mut second,
+            &call("terminal.run", command),
+            false,
+            false,
+            &events,
+        ),
+    )
+    .await
+    .expect("saved approval must not prompt again");
+    result.unwrap();
+    assert!(
+        receive
+            .try_iter()
+            .all(|event| !matches!(event, Event::Permission { .. }))
+    );
+    store.clear_saved_approvals().unwrap();
+    assert!(store.saved_approvals().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn sandbox_blocks_external_files_and_network_and_bounds_output() {
     let f = Fixture::new();
     let outside = f.root.join("private");
@@ -810,7 +929,7 @@ async fn autonomous_agent_executes_reviewed_tools_and_records_usage() {
         };
         json!({"message":{"content":decision.to_string()},"prompt_eval_count":100,"eval_count":20})
     });
-    let mut options = Options {
+    let options = Options {
         workspace: f.work.clone(),
         max_tokens: 100000,
         ..Default::default()
@@ -2281,7 +2400,7 @@ async fn failed_done_reports_verified_actions_not_invented_reasons() {
     // tool desktop" while desktop.open had completed minutes earlier. The
     // failure must lead with the verified journal, not the model's note.
     let f = Fixture::new();
-    let (store, run) = f.run();
+    let (_, run) = f.run();
     fs::write(f.work.join("first"), "observed-a").unwrap();
     let server = Mock::new(|body| {
         let history = body["messages"].to_string();

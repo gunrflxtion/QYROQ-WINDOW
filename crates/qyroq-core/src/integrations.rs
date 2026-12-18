@@ -1163,24 +1163,49 @@ mod preview_tests {
 
     #[test]
     fn temporary_page_survives_worker_exit() -> Result<()> {
-        let mut browser = std::thread::spawn(|| -> Result<Browser> {
-            tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-                let mut browser=Browser::launch(true).await?;
-                let listener=std::net::TcpListener::bind("127.0.0.1:0")?;
-                let url=format!("http://{}/",listener.local_addr()?);
-                let server=std::thread::spawn(move || -> std::io::Result<()> {
-                    use std::io::{Read,Write};
-                    let (mut stream,_)=listener.accept()?;
-                    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-                    let _=stream.read(&mut [0u8;4096])?;
-                    stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\n\r\n<body onclick='document.title=42' style='height:2000px'>Ready</body>")
-                });
-                browser.execute(&Call{name:"browser.navigate".into(),arguments:json!({"url":url})},Path::new(".")).await?;
-                server.join().unwrap()?;
-                assert!(browser.handoff().await.is_some());
-                Ok(browser)
-            })
-        }).join().unwrap()?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_stop = stop.clone();
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            use std::io::{Read, Write};
+            listener.set_nonblocking(true)?;
+            while !server_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+                        let _ = stream.read(&mut [0u8; 4096]);
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\n\r\n<body onclick='document.title=42' style='height:2000px'>Ready</body>");
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(())
+        });
+        let mut browser = std::thread::spawn(move || -> Result<Browser> {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(async {
+                    let mut browser = Browser::launch(true).await?;
+                    browser
+                        .execute(
+                            &Call {
+                                name: "browser.navigate".into(),
+                                arguments: json!({"url":url}),
+                            },
+                            Path::new("."),
+                        )
+                        .await?;
+                    assert!(browser.handoff().await.is_some());
+                    Ok(browser)
+                })
+        })
+        .join()
+        .unwrap()?;
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
@@ -1194,6 +1219,8 @@ mod preview_tests {
                 browser.preview_input((0.5, 0.5), (0.5, 0.5), None).await?;
                 assert_eq!(browser.evaluate("document.title").await?, "42");
                 browser.disconnect().await;
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                server.join().unwrap()?;
                 Ok(())
             })
     }

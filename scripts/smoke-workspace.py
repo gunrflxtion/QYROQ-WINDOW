@@ -45,7 +45,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             decision = {
                 'kind': 'tool',
                 'name': 'terminal.run',
-                'arguments': {'argv': ['/bin/sh', '-c', "sleep .1; printf 'workspace test\n'"]},
+                'arguments': {'argv': ['/bin/sh', '-c', f"sleep .1; printf 'workspace test {len(requests)}\\n'"]},
             }
         else:
             decision = {'kind': 'done', 'summary': 'Verified workspace smoke test', 'success': True}
@@ -104,17 +104,23 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model) as server:
                 d.type('Keyboard test second line')
                 assert sql('SELECT count(*) FROM messages') == [(0,)]
                 d.key('Return')
-                for action_id in range(1, 9):
-                    wait_for(lambda: sql(f"SELECT state FROM actions WHERE id={action_id}") == [('pending',)])
-                    time.sleep(.15)
-                    d.approve_action()
-                    wait_for(lambda: sql(f"SELECT state FROM actions WHERE id={action_id}") == [('completed',)])
+                wait_for(lambda: sql("SELECT state FROM actions WHERE id=1") == [('pending',)])
+                assert sql('SELECT tool FROM actions WHERE id=1') == [('agent.run',)]
+                time.sleep(.15)
+                d.approve_action()
+                wait_for(lambda: sql("SELECT state FROM actions WHERE id=1") == [('completed',)])
                 wait_for(lambda: sql('SELECT state FROM runs') == [('completed',)], timeout=25)
                 assert sql("SELECT content FROM messages WHERE role='user'") == [
                     ('Keyboard test first line\nKeyboard test second line',)
                 ]
-                assert sql("SELECT count(*) FROM actions WHERE state='completed'") == [(8,)]
+                assert sql("SELECT count(*) FROM actions WHERE state='completed'") == [(9,)]
+                assert sql("SELECT tool FROM actions ORDER BY id") == [
+                    ('agent.run',), *[('terminal.run',)] * 8,
+                ]
                 d.capture(ROOT / 'output/v037-chat.png')
+                d.click(930, 264)
+                time.sleep(.2)
+                d.click(375, 220)
                 for y in range(107, 694, 12):
                     d.click(375, y)
                     d.key('ctrl+a')
@@ -135,7 +141,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model) as server:
                 d.capture(ROOT / 'output/v037-review.png')
                 d.click(1130, 221)
                 time.sleep(.25)
-                d.click(270, 135)
+                d.click(500, 630)
                 d.type("draft to delete")
                 d.key('ctrl+u')
                 d.type("printf terminal-ok > terminal.txt")
@@ -160,6 +166,8 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model) as server:
                 d.click(500, 747)
                 d.type('Hello again')
                 d.key('Return')
+                wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs) AND tool='agent.run'") == [('agent.run', 'pending')])
+                d.approve_action()
                 wait_for(lambda: sql("SELECT content FROM messages WHERE role='assistant' ORDER BY id DESC LIMIT 1") == [('Hello, the chat is still running.',)], timeout=20)
                 assert sql('SELECT count(*) FROM sessions') == [(1,)]
                 assert sql('SELECT count(*) FROM messages') == [(26,)]

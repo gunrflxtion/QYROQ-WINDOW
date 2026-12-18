@@ -440,6 +440,18 @@ impl Store {
             .execute("DELETE FROM settings WHERE key GLOB 'approval:v1:*'", [])?;
         Ok(())
     }
+
+    pub fn saved_approvals(&self) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT key FROM settings WHERE key GLOB 'approval:v1:*'")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut keys = std::collections::HashSet::new();
+        for key in rows {
+            keys.insert(key?);
+        }
+        Ok(keys)
+    }
 }
 
 #[cfg(test)]

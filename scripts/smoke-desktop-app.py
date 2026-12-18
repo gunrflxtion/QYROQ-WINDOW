@@ -77,8 +77,11 @@ class Model(http.server.BaseHTTPRequestHandler):
                 answer = ("desktop.type", {"id": controls["Message draft"], "text": "Approved fixture draft"})
             else:
                 answer = ("desktop.activate", {"id": controls["Send to fixture"], "recipient": "Fixture inbox"})
-        else:
+        elif len(results) == 5:
             assert results[4] == "Activated the approved desktop control.", results
+            answer = ("desktop.inspect", {"app": app})
+        else:
+            assert "elements" in json.loads(results[5]), results
             answer = None
         summary = "Match for fixture phrase" if searching else "Fixture message sent."
         result = ({"kind": "done", "summary": summary, "success": True} if answer is None
@@ -138,12 +141,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server, Desktop
         app.click(500, 747)
         app.type("buka Qyroq Launch Fixture")
         app.key("Return")
-        wait_for(lambda: sql("SELECT state FROM actions WHERE tool='desktop.open'") == [("pending",)])
-        time.sleep(.22)
-        assert not (app.path / "launched").exists()
-        app.approve_action(always=True)
         wait_for(lambda: (app.path / "launched").exists())
         wait_for(lambda: sql("SELECT state FROM runs") == [("completed",)])
+        assert sql("SELECT tool,state FROM actions ORDER BY id") == [("desktop.open", "completed")]
         app.stop()
         app.start()
         (app.path / "launched").unlink()
@@ -152,29 +152,28 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server, Desktop
         app.key("Return")
         wait_for(lambda: (app.path / "launched").exists())
         wait_for(lambda: sql("SELECT state FROM runs ORDER BY id") == [("completed",)] * 2)
-        assert sql("SELECT count(*) FROM settings WHERE key GLOB 'approval:v1:*'") == [(1,)]
+        assert sql("SELECT tool,state FROM actions WHERE run_id=2") == [("desktop.open", "completed")]
+        assert sql("SELECT count(*) FROM settings WHERE key GLOB 'approval:v1:*'") == [(0,)]
         app.click(500, 747)
         app.type("Search Telegram for fixture phrase.")
         app.key("Return")
-        wait_for(lambda: sql("SELECT state FROM actions WHERE tool='desktop.inspect'") == [("pending",)])
-        app.approve_action()
         wait_for(lambda: sql("SELECT state FROM runs ORDER BY id") == [("completed",)] * 3)
+        assert sql("SELECT tool,state FROM actions WHERE run_id=3") == [("desktop.search", "completed")]
         app.click(500, 747)
         app.type("Read the fixture draft and send the approved replacement.")
         app.key("Return")
-        for name in ("desktop.inspect", "desktop.type", "desktop.activate"):
-            wait_for(lambda: sql("SELECT state FROM actions WHERE tool=? AND run_id=(SELECT max(id) FROM runs)", (name,)) == [("pending",)])
-            time.sleep(.22)
-            assert not (app.path / "sent").exists()
-            if name == "desktop.type":
-                assert not (app.path / "draft").exists()
-            app.approve_action()
-            wait_for(lambda: sql("SELECT state FROM actions WHERE tool=? AND run_id=(SELECT max(id) FROM runs)", (name,)) == [("completed",)])
+        wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [("agent.run", "pending")])
+        app.approve_action()
+        wait_for(lambda: sql("SELECT state FROM actions WHERE run_id=(SELECT max(id) FROM runs) AND tool='desktop.activate'") == [("pending",)])
+        wait_for(lambda: (app.path / "draft").read_text() == "Approved fixture draft")
+        time.sleep(.22)
+        assert not (app.path / "sent").exists()
+        app.approve_action()
+        wait_for(lambda: (app.path / "sent").exists())
         assert (app.path / "sent").read_text() == "Approved fixture draft"
         wait_for(lambda: sql("SELECT state FROM runs ORDER BY id") == [("completed",)] * 4)
-        assert sql("SELECT output FROM actions WHERE tool='desktop.read'") == [
-            ("Read the approved desktop application.",)]
-        print("PASS desktop GUI: remembered launch, Telegram search with one approval, scoped reads, separate draft and send approvals")
+        assert sql("SELECT count(*) FROM actions WHERE tool='desktop.activate' AND state='completed'") == [(1,)]
+        print("PASS desktop GUI: policy-auto launch/search on restart, run-start approval for model task, scoped reads, separate send approval")
     finally:
         for process in (fixture, launcher):
             if process is not None:

@@ -342,7 +342,9 @@ mod tests {
         let (events, receiver) = std::sync::mpsc::channel();
         let (_cancel, watch) = tokio::sync::watch::channel(false);
         let approve = async {
-            for expected in ["browser.navigate"] {
+            // Run-wide approval is requested once at the start of a desktop run.
+            // Accepting it covers browser.navigate and the following read in this task.
+            for expected in ["agent.run"] {
                 let (tool, response) = tokio::time::timeout(Duration::from_secs(15), async {
                     loop {
                         if let Ok(agent::Event::Permission { tool, response, .. }) =
@@ -385,7 +387,8 @@ mod tests {
         );
         let (reply, _) = tokio::try_join!(invoke, approve)?;
         assert_eq!(reply.content, "Latest airdrop: TestNet");
-        assert_eq!(store.action_count(run)?, 2);
+        // One run-wide approval at the start, then the two browser actions.
+        assert_eq!(store.action_count(run)?, 3);
         Ok(())
     }
 

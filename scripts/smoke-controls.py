@@ -90,20 +90,21 @@ try:
             assert not target.exists()
             assert sql("SELECT count(*) FROM actions WHERE state='denied'") == [(1,)]
             access('Ask', 735)
+            target = workspace / 'allowed-ask.txt'
             send()
-            time.sleep(.8)
+            wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [('agent.run', 'pending')])
             assert not target.exists()
-            assert sql('SELECT state FROM runs ORDER BY id DESC LIMIT 1') == [('running',)]
             d.capture(ROOT / 'output/controls-permission.png')
             d.approve_action()
             complete()
             assert target.read_text() == 'user-approved'
-            target.unlink()
+            target = workspace / 'denied-ask.txt'
             send()
-            time.sleep(.6)
+            wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [('agent.run', 'pending')])
             d.approve_action(False)
             wait_for(lambda: sql('SELECT state FROM runs ORDER BY id DESC LIMIT 1') == [('failed',)])
             assert not target.exists()
+            assert sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [('agent.run', 'denied')]
             access('Full', 705)
             d.click(1130, 152)
             time.sleep(.4)
@@ -132,12 +133,14 @@ try:
             for y in [234, 312]:
                 assert picture.getpixel((259, y)) != picture.getpixel((260, y))
                 assert picture.getpixel((739, y)) != picture.getpixel((740, y))
-            d.click(629, 655)
+            d.click(629, 670)
+            time.sleep(.25)
             d.capture(ROOT / 'output/controls-provider-edit.png')
             field(500, 542, 'first-edited')
             d.click(500, 503)
             d.click(845, 620)
             wait_for(lambda: saved()[0]['model'] == 'first-edited')
+            assert len(saved()) == 2
             assert saved()[1]['model'] == 'mock-access-2'
             field(450, 390, f'{url}/third/v1')
             field(450, 468, 'third-provider')
@@ -153,9 +156,12 @@ try:
             d.capture(ROOT / 'output/controls-all-models.png')
             d.click(750, 600)
             wait_for(lambda: sql("SELECT value FROM settings WHERE key='native:profile'") == [('2',)])
+            target = workspace / 'allowed-full.txt'
             send()
+            wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [('agent.run', 'pending')])
             d.approve_action()
             complete()
+            assert target.read_text() == 'user-approved'
             assert requests[-1][0] == '/2/v1/chat/completions'
             d.stop()
             d.start()

@@ -150,6 +150,8 @@ try:
         wait_for(lambda: sql("SELECT value FROM settings WHERE key='native:level'") == [('"Max"',)])
         desktop.key('Escape')
         submit('Test native agent response')
+        wait_for(lambda: sql('SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)') == [('agent.run', 'pending')])
+        desktop.approve_action()
         wait_for(completed)
         assert requests[-1][1]['reasoning_effort'] == 'max'
         assert requests[-1][1]['max_tokens'] == 16384
@@ -159,18 +161,21 @@ try:
         desktop.click(790, 604)
         wait_for(lambda: sql("SELECT value FROM settings WHERE key='native:openai:model'") == [('mock-agent',)])
         submit('Write a file outside the project and verify it')
-        desktop.approve_action()
-        wait_for(lambda: sql("SELECT count(*) FROM actions WHERE state='completed'") == [(1,)])
+        wait_for(lambda: sql('SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)') == [('agent.run', 'pending')])
         desktop.approve_action()
         wait_for(completed, timeout=20)
         assert outside.read_text() == 'native full access'
-        assert sql("SELECT count(*) FROM actions WHERE state='completed'") == [(2,)]
+        assert sql("SELECT count(*) FROM actions WHERE state='completed'") == [(4,)]
+        assert [row[0] for row in sql("SELECT tool FROM actions ORDER BY id")] == [
+            'agent.run', 'agent.run', 'file.write', 'terminal.run']
         desktop.capture(ROOT / 'output/reference-agent.png')
         desktop.click(880, 802)
         time.sleep(.1)
         desktop.click(790, 694)
         wait_for(lambda: sql("SELECT value FROM settings WHERE key='native:service'") == [('custom',)])
         submit('Use the saved custom provider')
+        wait_for(lambda: sql('SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)') == [('agent.run', 'pending')])
+        desktop.approve_action()
         wait_for(completed)
         assert requests[-1][1]['model'] == 'custom-fixture'
         desktop.click(191, 65)
@@ -207,6 +212,8 @@ try:
         desktop.click(790,664)
         wait_for(lambda: sql("SELECT value FROM settings WHERE key='native:openai:model'") == [('mock-slow',)])
         submit('Cancel this request')
+        wait_for(lambda: sql('SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)') == [('agent.run', 'pending')])
+        desktop.approve_action()
         wait_for(lambda: requests[-1][1] is not None and requests[-1][1]['model'] == 'mock-slow')
         desktop.click(964, 802)
         wait_for(lambda: sql('SELECT state FROM runs ORDER BY id DESC LIMIT 1') == [('cancelled',)])

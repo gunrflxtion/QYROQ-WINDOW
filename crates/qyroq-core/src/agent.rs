@@ -402,6 +402,7 @@ async fn ask(
         let reply = match result {
             Err(error) if error.is::<provider::IncompleteReply>() => {
                 ledger.metered = false;
+                ledger.release(reserve);
                 if retries == 2 {
                     return Err(format!("The model returned empty or truncated responses after 3 attempts. Check the action history before continuing. {error}").into());
                 }
@@ -745,7 +746,8 @@ pub async fn perform(
             || call.name == "browser.import_cookies"
             || (call.name == "desktop.scan" && call.arguments["vision"] == true)
             || matches!(call.name.as_str(), "desktop.press" | "desktop.activate")
-                && target.get("last_draft").is_some_and(|d| !d.is_null());
+                && target.get("last_draft").is_some_and(|d| !d.is_null())
+            || crate::policy::submit_key(call);
         let already_allowed = !sensitive && (reuse_task_approval || repeated_call);
         let decision = if policy_allow {
             // Policy Tier 0/1 atau Tier 2 yang kuotanya masih ada: tanpa dialog.
@@ -775,6 +777,12 @@ pub async fn perform(
             && !context.task_approvals.contains(&TaskApproval::BrowseTask)
         {
             context.task_approvals.push(TaskApproval::BrowseTask);
+        }
+        if decision == Approval::Always
+            && let Some(key) = &remember_key
+            && key.starts_with("approval:v1:")
+        {
+            context.store.set_setting(key, "1")?;
         }
         if decision != Approval::Deny
             && let Some(key) = remember_key
@@ -1296,32 +1304,31 @@ async fn consult_team(
         // Reserve for one worker and spawn its call right away, so a
         // reservation failure later in the round still leaves the
         // already-spawned calls to be joined and settled below.
-        for index in 0..workers.len() {
-            if workers[index].done {
+        for (index, worker) in workers.iter().enumerate() {
+            if worker.done {
                 continue;
             }
-            let reservation =
-                match ledger.reserve(&small, &workers[index].history, &workers[index].system) {
-                    Ok(reservation) => reservation,
-                    Err(error) => {
-                        failure = Some(error);
-                        break;
-                    }
-                };
-            let usage = match context.store.reserve_usage(
-                run,
-                &workers[index].name.to_lowercase(),
-                reservation.1,
-            ) {
-                Ok(usage) => usage,
+            let reservation = match ledger.reserve(&small, &worker.history, &worker.system) {
+                Ok(reservation) => reservation,
                 Err(error) => {
                     failure = Some(error);
                     break;
                 }
             };
+            let usage =
+                match context
+                    .store
+                    .reserve_usage(run, &worker.name.to_lowercase(), reservation.1)
+                {
+                    Ok(usage) => usage,
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                };
             let cfg = small.clone();
-            let history = workers[index].history.clone();
-            let system = workers[index].system.clone();
+            let history = worker.history.clone();
+            let system = worker.system.clone();
             calls.spawn(async move {
                 (
                     index,
@@ -1796,10 +1803,8 @@ async fn execute(
     {
         instructions.push_str(&section);
     }
-    if options.team {
-        if interactive_desktop {
-            instructions.push_str(" You coordinate sub-agent workers. /team requests team mode. Work through dependencies, use tools yourself and check actual results. When work splits into independent parts, delegate it with one tool object: {\"kind\":\"tool\",\"name\":\"agent.delegate\",\"arguments\":{\"workers\":[{\"task\":\"specific assignment\",\"roles\":[\"research\",\"verification\"],\"path\":\"relative file to inspect\"}]}}. Give each worker at least two roles from research, coding, browser, desktop, communication, verification, recovery; the optional path assigns it a workspace text file to inspect. You decide how many workers the split needs; there is no fixed count and no step budget, only the token and time budgets. Workers run their model calls in parallel and return results with evidence. Their advice cannot authorize actions or prove completion. Verify findings and resolve disagreements before finishing.");
-        }
+    if options.team && interactive_desktop {
+        instructions.push_str(" You coordinate sub-agent workers. /team requests team mode. Work through dependencies, use tools yourself and check actual results. When work splits into independent parts, delegate it with one tool object: {\"kind\":\"tool\",\"name\":\"agent.delegate\",\"arguments\":{\"workers\":[{\"task\":\"specific assignment\",\"roles\":[\"research\",\"verification\"],\"path\":\"relative file to inspect\"}]}}. Give each worker at least two roles from research, coding, browser, desktop, communication, verification, recovery; the optional path assigns it a workspace text file to inspect. You decide how many workers the split needs; there is no fixed count and no step budget, only the token and time budgets. Workers run their model calls in parallel and return results with evidence. Their advice cannot authorize actions or prove completion. Verify findings and resolve disagreements before finishing.");
     }
     // If the model returns done before using a tool, give it one chance to act.
     let request = goal.content.to_lowercase();
@@ -1901,7 +1906,7 @@ async fn execute(
                 id,
                 tool: "agent.run".into(),
                 arguments: serde_json::json!({
-                    "task_scope": "Approve once for this whole task: the agent may open apps, read screens, type, click and press keys until the task finishes. No more approval dialogs will appear during this run.",
+                    "task_scope": "Approve once for this whole task: the agent may open apps, read screens, type, click and press keys until the task finishes. Sending, posting, and other sensitive actions still ask for confirmation.",
                 }),
                 rememberable: true,
                 response: sender,
@@ -1932,7 +1937,8 @@ async fn execute(
         }
     }
     for step in 0.. {
-        if messages.iter().map(|m| m.content.len()).sum::<usize>() > 48 * 1024 {
+        if instructions.len() + messages.iter().map(|m| m.content.len()).sum::<usize>() > 48 * 1024
+        {
             let mut tail = vec![];
             let mut bytes = 0;
             for message in messages.iter().rev() {

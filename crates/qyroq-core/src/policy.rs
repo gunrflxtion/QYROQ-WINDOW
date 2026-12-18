@@ -124,6 +124,15 @@ fn label_of(call: &Call, target: &Value) -> String {
         .to_string()
 }
 
+pub fn submit_key(call: &Call) -> bool {
+    call.name == "desktop.key"
+        && call
+            .arguments
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| key.trim().eq_ignore_ascii_case("return"))
+}
+
 fn is_observe(name: &str, call: &Call) -> bool {
     if crate::tools::read_only(name) {
         return true;
@@ -152,9 +161,16 @@ pub fn classify(call: &Call, target: &Value) -> Option<ActionReq> {
             app: app_of(call, target),
         }),
         "desktop.input" | "desktop.key" | "desktop.type" | "browser.type" => {
-            Some(ActionReq::Type {
-                app: app_of(call, target),
-            })
+            if submit_key(call) {
+                Some(ActionReq::Submit {
+                    app: app_of(call, target),
+                    label: "press:return".into(),
+                })
+            } else {
+                Some(ActionReq::Type {
+                    app: app_of(call, target),
+                })
+            }
         }
         "desktop.press" | "desktop.activate" | "desktop.click" => Some(ActionReq::Submit {
             app: app_of(call, target),
@@ -339,6 +355,35 @@ mod tests {
             c,
             Some(ActionReq::Submit { label, .. }) if label == "press:Enter"
         ));
+    }
+
+    #[test]
+    fn classify_desktop_key_return_is_submit_and_navigation_is_reversible() {
+        let target = json!({"window": "Fixture"});
+        let enter = classify(&call("desktop.key", json!({"key": "Return"})), &target);
+        assert!(matches!(
+            enter,
+            Some(ActionReq::Submit { ref label, .. }) if label == "press:return"
+        ));
+        let req = enter.unwrap();
+        assert_eq!(tier_of(&req), Tier::T2Irreversible);
+        assert!(submit_key(&call("desktop.key", json!({"key": "Return"}))));
+
+        for key in [
+            "Tab",
+            "Escape",
+            "BackSpace",
+            "Left",
+            "Right",
+            "Up",
+            "Down",
+            "space",
+        ] {
+            let call = call("desktop.key", json!({"key": key}));
+            assert!(!submit_key(&call), "{key}");
+            let req = classify(&call, &target).unwrap();
+            assert_eq!(tier_of(&req), Tier::T1Reversible, "{key}");
+        }
     }
 
     #[test]

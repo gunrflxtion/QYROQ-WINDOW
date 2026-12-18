@@ -126,10 +126,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
             app.click(500, 747)
             app.type("Check definition, completion and diagnostics")
             app.key("Return")
-            wait_for(lambda: sql("SELECT state FROM runs") == [("completed",)])
+            wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [("agent.run", "pending")])
+            app.approve_action()
+            wait_for(lambda: sql("SELECT state FROM runs") == [("completed",)], timeout=20)
             states = sql("SELECT tool,state,output FROM actions ORDER BY id")
-            assert [state[:2] for state in states] == [(tool, "completed") for tool in TOOLS], states
-            assert "fixture.rs" in states[0][2] and "fixture completion" in states[1][2], states
+            assert [state[:2] for state in states] == [("agent.run", "completed")] + [(tool, "completed") for tool in TOOLS], states
+            assert "fixture.rs" in states[1][2] and "fixture completion" in states[2][2], states
             assert sql("SELECT content FROM messages WHERE role='assistant'") == [("LSP works",)]
             print("PASS LSP GUI: setup, restart, definition, completion and push diagnostics")
     finally:

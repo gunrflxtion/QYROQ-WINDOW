@@ -105,9 +105,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
             app.click(500, 747)
             app.type("Use the fixture MCP tool")
             app.key("Return")
-            wait_for(lambda: sql("SELECT state FROM runs") == [("completed",)])
+            wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [("agent.run", "pending")])
+            app.approve_action()
+            wait_for(lambda: sql("SELECT state FROM runs") == [("completed",)], timeout=20)
             assert sql("SELECT tool,state FROM actions ORDER BY id") == [
-                ("mcp.list", "completed"), ("mcp.call", "completed"),
+                ("agent.run", "completed"), ("mcp.list", "completed"), ("mcp.call", "completed"),
             ]
             assert sql("SELECT content FROM messages WHERE role='assistant'") == [("MCP works",)]
             print("PASS MCP GUI: saved and restored configuration, announced tools to the agent, discovered and called a real stdio tool")

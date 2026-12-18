@@ -58,6 +58,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
                 time.sleep(.35)
                 app.capture(ROOT / "output/v0313-image-chip.png")
                 app.click(964, 802)
+                wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [("agent.run", "pending")])
+                app.approve_action()
                 wait_for(lambda: sql("SELECT state FROM runs") == [("completed",)])
                 content = requests[0]["messages"][-1]["content"]
                 assert "[Image attached: example.png]" in content[0]["text"], content[0]
@@ -68,8 +70,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
                 app.click(500, 747)
                 app.type("Follow up")
                 app.key("Return")
+                wait_for(lambda: sql("SELECT tool,state FROM actions WHERE run_id=(SELECT max(id) FROM runs)") == [("agent.run", "pending")])
+                app.approve_action()
                 wait_for(lambda: sql("SELECT state FROM runs") == [("completed",), ("completed",)])
-                assert requests[-1]["messages"][-1]["content"] == "Follow up"
+                assert any(m["role"] == "user" and m["content"] == "Follow up"
+                           for m in requests[-1]["messages"])
                 assert all(isinstance(msg["content"], str) for msg in requests[-1]["messages"])
                 assert "base64," not in str(sql("SELECT content FROM messages"))
                 print("PASS image attachments: native picker, image-only send, exact image bytes, turn-scoped upload")

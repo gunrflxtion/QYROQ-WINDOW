@@ -185,6 +185,7 @@ impl Context {
                 .to_str()
                 .ok_or("The workspace path must use UTF-8")?,
         )?;
+        let allowed_calls = store.saved_approvals()?;
         Ok(Self {
             workspace,
             full_access: false,
@@ -197,7 +198,7 @@ impl Context {
             desktop_browser: false,
             browser_session: crate::integrations::BrowserSession::Temporary,
             requested_browser: false,
-            allowed_calls: Default::default(),
+            allowed_calls,
             task_approvals: Vec::new(),
             policy: crate::policy::Policy::default(),
             desktop_lease: None,
